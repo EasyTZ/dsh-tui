@@ -1,54 +1,50 @@
 # dsh-tui
 
 A **Claude Code / Codex-style terminal REPL** for
-[DeepSeek Harness](https://www.npmjs.com/package/@deepseek-ai/dsh) (`rc.7`).
-
-It rides directly on `dsh-base` — the same coding agent, tools, model selection,
+[DeepSeek Harness](https://www.npmjs.com/package/@deepseek-ai/dsh). It rides
+directly on `dsh-base` — the same coding agent, tools, model selection,
 credentials, and permissions as the Web app — but with **no browser/HTTP layer**:
 it is a plain terminal process.
+
+> **Note:** the repository is named `dsh-tui`; the npm package is
+> [`dsh-tui-easy`](https://www.npmjs.com/package/dsh-tui-easy).
+
+[English](README.md) · [简体中文](README.zh-CN.md)
 
 ## Install
 
 ```powershell
 npm install -g dsh-tui-easy
-deepseek          # first run auto-installs the harness + profile, then starts the REPL
+deepseek
 ```
 
-`deepseek` is a global command. On first launch it installs the
-`@deepseek-ai/dsh` harness and the bundled `tui` profile into `%DSH_HOME%`,
-then drops you at the `❯` prompt. It also keeps the harness up to date
-automatically (throttled to once per 12 hours).
+On first run, `deepseek` installs the `@deepseek-ai/dsh` harness and the bundled
+`tui` profile into `%DSH_HOME%`, then drops you at the `❯` prompt. It keeps the
+harness up to date automatically (throttled, once per 12 hours).
 
-## What's in this repo
-
-| Path           | Purpose                                                            |
-|----------------|--------------------------------------------------------------------|
-| `package.json` | The npm package: `bin` (`deepseek`) + bundled profile              |
-| `dsh-tui/`     | The `tui` profile: composition over `dsh-base` + two Cordis plugins |
-| `dsh-tui/lib/` | `tui-startup.js` (CLI parsing) and `tui-runner.js` (REPL driver)   |
-| `launcher/`    | The `deepseek` command: auto-update + spawn `dsh --profile tui`    |
-
-## Install from source (no npm)
+## Quick start
 
 ```powershell
-npm install -g @deepseek-ai/dsh            # the harness
-
-# install the profile
-$dest = "$env:DSH_HOME\profiles\tui"
-New-Item -ItemType Directory -Force -Path "$dest\lib" | Out-Null
-Copy-Item dsh-tui\package.json, dsh-tui\cordis.patch.yml $dest
-Copy-Item dsh-tui\lib\*.js "$dest\lib"
-
-# optional: install the launcher into your npm prefix (e.g. D:\nodejs)
-Copy-Item launcher\deepseek.mjs, launcher\deepseek.cmd, launcher\deepseek.ps1 $env:NPM_PREFIX
-
-deepseek        # new interactive session
+deepseek                        # new interactive session
+deepseek --resume <id>          # continue a persisted session
+deepseek --list                 # list persisted sessions
+"Summarize this repo" | deepseek  # scripted / CI (plain-text output)
 ```
+
+Type `/help` inside the REPL for the full command list.
+
+## Repository layout
+
+| Path          | Purpose                                                        |
+|---------------|----------------------------------------------------------------|
+| `package.json`| The npm package manifest (`bin: deepseek` + bundled profile)    |
+| `profile/`    | The `tui` profile: `dsh-base` + two Cordis plugins             |
+| `launcher/`   | The `deepseek` command: auto-update + spawn `dsh --profile tui`|
 
 ## Documentation
 
-Full usage, slash commands, auto-update behavior, and layout: see
-[`dsh-tui/README.md`](dsh-tui/README.md).
+Full usage, slash commands, configuration, and known limitations:
+[`profile/README.md`](profile/README.md) · [简体中文](README.zh-CN.md)
 
 ## License
 

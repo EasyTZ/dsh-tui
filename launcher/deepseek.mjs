@@ -7,9 +7,9 @@
  * `@deepseek-ai/dsh` exists, upgrades the global install AND the tui profile's
  * plugin dependencies before running. `deepseek update` forces that upgrade.
  *
- * When shipped as the `dsh-tui` npm package, this file also bootstraps the
+ * When shipped as the `dsh-tui-easy` npm package, this file also bootstraps the
  * bundled tui profile into `%DSH_HOME%\profiles\tui` on first run, so
- * `npm install -g dsh-tui` → `deepseek` works with no extra setup.
+ * `npm install -g dsh-tui-easy` → `deepseek` works with no extra setup.
  *
  * Launcher-owned tokens (everything else is passed through to the tui app):
  *   update | --update | -u    upgrade and exit
@@ -25,7 +25,7 @@ const DSH_PKG = "@deepseek-ai/dsh";
 const PROFILE = "tui";
 
 /** The tui profile source, shipped next to this launcher inside the npm package. */
-const bundledProfile = join(here, "..", "dsh-tui");
+const bundledProfile = join(here, "..", "profile");
 
 /**
  * Locate the global `@deepseek-ai/dsh` install by walking up from this file.
