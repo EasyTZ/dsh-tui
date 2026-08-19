@@ -1,0 +1,11 @@
+node_modules/
+package-lock.json
+*.log
+.env
+
+.npm-cache/
+
+# DeepSeek Harness secrets / local settings — never commit these
+.credentials.yaml
+settings.yaml
+deepseek-update-state.json

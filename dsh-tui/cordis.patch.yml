@@ -1,0 +1,38 @@
+# dsh tui profile — interactive terminal REPL riding directly on dsh-base
+# (no Host, HTTP server, Web runtime, or browser plugin). The startup provider
+# parses the app's own flags (--resume <sessionId>, --help); the runner keeps
+# ONE live Agent across many turns, printing tool-call activity and the
+# assembled assistant text per turn. Rows below address dsh-base ids; last
+# write wins per row.
+
+- id: system-prompt
+  config:
+    persona: >-
+      You are a coding agent powered by the {{model}} model. Your working directory is {{cwd}}.
+      You answer inside an interactive terminal; keep replies concise and readable in a
+      terminal, and use tools to inspect or modify files when asked.
+
+# The shared module-reload HMR row stays off; the launcher's watch-only
+# fallback still keeps the user patch layers live until the run exits.
+- id: hmr
+  disabled: true
+
+- id: tools
+  config:
+    # Keep the same temporary process-wide Code Mode opt-in as the Web surface.
+    mode: !!js process.env.DSH_TOOLS_MODE
+
+- insert:
+    # Model-facing ask_user_question tool: pauses the turn until the terminal
+    # answerer (registered by tui-runner) collects a human answer.
+    - id: tool-ask-user
+      name: '@deepseek-ai/dsh-tool-ask-user'
+
+    # Parses the app's own command line and publishes the tuiStartup service.
+    - id: tui-startup
+      name: './lib/tui-startup.js'
+
+    # Reads its startup options from the tuiStartup provider and drives the REPL.
+    - id: tui-runner
+      name: './lib/tui-runner.js'
+      inject: [tuiStartup]
