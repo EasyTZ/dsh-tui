@@ -115,12 +115,12 @@ The plugin files are plain ES modules with the standard Cordis contract
 (`name` / `inject` / `apply`), so they are a proper plugin; the profile is just
 the composition that wires them over `dsh-base`.
 
-Published as the **`dsh-tui` npm package**: `npm install -g dsh-tui` gives you
+Published as the **`dsh-easy` npm package**: `npm install -g dsh-easy` gives you
 the global `deepseek` command, and the launcher bootstraps the bundled profile
 and the harness on first run — no manual copy steps.
 
 ```powershell
-npm install -g dsh-tui
+npm install -g dsh-easy
 deepseek                    # first run installs harness + profile, then starts
 ```
 

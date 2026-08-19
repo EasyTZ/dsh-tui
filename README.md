@@ -10,7 +10,7 @@ it is a plain terminal process.
 ## Install
 
 ```powershell
-npm install -g dsh-tui
+npm install -g dsh-easy
 deepseek          # first run auto-installs the harness + profile, then starts the REPL
 ```
 
