@@ -115,39 +115,30 @@ The plugin files are plain ES modules with the standard Cordis contract
 (`name` / `inject` / `apply`), so they are a proper plugin; the profile is just
 the composition that wires them over `dsh-base`.
 
-Two ways to share it:
-
-### A. GitHub (simplest)
-
-Put this whole directory in a repo (it already has `LICENSE`, `README.md`, and
-`.gitignore`), then tell users to run a small setup:
+Published as the **`dsh-tui` npm package**: `npm install -g dsh-tui` gives you
+the global `deepseek` command, and the launcher bootstraps the bundled profile
+and the harness on first run — no manual copy steps.
 
 ```powershell
-npm install -g @deepseek-ai/dsh            # the harness
-$dest = "$env:DSH_HOME\profiles\tui"       # install the profile
-New-Item -ItemType Directory -Force -Path "$dest\lib" | Out-Null
-Copy-Item dsh-tui\package.json, dsh-tui\cordis.patch.yml $dest
-Copy-Item dsh-tui\lib\*.js "$dest\lib"
-# optional: install the launcher into your npm prefix (e.g. D:\nodejs)
-Copy-Item launcher\deepseek.mjs, launcher\deepseek.cmd, launcher\deepseek.ps1 $env:NPM_PREFIX
+npm install -g dsh-tui
+deepseek                    # first run installs harness + profile, then starts
 ```
 
-The launcher is already relocatable — it derives all paths from its own
-location (`import.meta.url`) and `$DSH_HOME`.
-
-### B. npm bundle (more polished)
-
-To make it installable with the official plugin manager
-(`dsh plugin --profile tui add <your-package>`), refactor the plugin modules into
-a package with a `dsh.bundle.patch` manifest and package-name imports (replacing
-the relative `./lib/*.js` rows), then `npm publish`. The shipped bundles such as
-`@deepseek-ai/dsh-headless` follow exactly this structure.
-
-### Before you publish
+### Before you publish / share
 
 - Never commit `%DSH_HOME%\.credentials.yaml` or `settings.yaml` (they contain
-  your API key and local settings; they live outside this repo anyway).
-- Replace the copyright line in `LICENSE` with your name/handle.
+  your API key and local settings; they live outside this repo anyway). The
+  repo `.gitignore` already excludes them defensively.
+- `LICENSE` copyright is `Copyright (c) 2026 EasyTZ` — change to your own
+  name/handle if you fork.
+
+### (Future) official plugin bundle
+
+To make it installable with the official plugin manager
+(`dsh plugin --profile tui add <your-package>`), the plugin modules would be
+refactored into a package with a `dsh.bundle.patch` manifest and package-name
+imports (replacing the relative `./lib/*.js` rows), like the shipped
+`@deepseek-ai/dsh-headless` bundle. Not needed for the `deepseek` CLI above.
 
 ## Known limitations
 

@@ -7,21 +7,66 @@
  * `@deepseek-ai/dsh` exists, upgrades the global install AND the tui profile's
  * plugin dependencies before running. `deepseek update` forces that upgrade.
  *
+ * When shipped as the `dsh-tui` npm package, this file also bootstraps the
+ * bundled tui profile into `%DSH_HOME%\profiles\tui` on first run, so
+ * `npm install -g dsh-tui` → `deepseek` works with no extra setup.
+ *
  * Launcher-owned tokens (everything else is passed through to the tui app):
  *   update | --update | -u    upgrade and exit
  *   version | --version | -V  print the installed version
  */
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, mkdirSync, copyFileSync, statSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const here = dirname(fileURLToPath(import.meta.url)); // D:\nodejs
-const dshPkgDir = join(here, "node_modules", "@deepseek-ai", "dsh");
-const dshBin = join(dshPkgDir, "lib", "bin.js");
-const npmCli = join(here, "node_modules", "npm", "bin", "npm-cli.js");
+const here = dirname(fileURLToPath(import.meta.url));
 const DSH_PKG = "@deepseek-ai/dsh";
 const PROFILE = "tui";
+
+/** The tui profile source, shipped next to this launcher inside the npm package. */
+const bundledProfile = join(here, "..", "dsh-tui");
+
+/**
+ * Locate the global `@deepseek-ai/dsh` install by walking up from this file.
+ * Works both when the launcher sits directly in the npm prefix root (local
+ * copy: `<prefix>/deepseek.mjs`) and when it is installed as a package
+ * (`<prefix>/node_modules/<pkg>/launcher/deepseek.mjs`).
+ */
+function findDshPkgDir() {
+	let cur = here;
+	for (;;) {
+		const candidate = join(cur, "node_modules", "@deepseek-ai", "dsh");
+		if (existsSync(join(candidate, "package.json"))) return candidate;
+		const parent = dirname(cur);
+		if (parent === cur) return null;
+		cur = parent;
+	}
+}
+
+/** Locate the global npm CLI, independently of whether dsh is installed yet. */
+function findNpmCli() {
+	let cur = here;
+	for (;;) {
+		const candidate = join(cur, "node_modules", "npm", "bin", "npm-cli.js");
+		if (existsSync(candidate)) return candidate;
+		const parent = dirname(cur);
+		if (parent === cur) return null;
+		cur = parent;
+	}
+}
+
+const npmCli = findNpmCli();
+
+/** Re-resolve on demand (dsh may be installed *after* this process starts). */
+function getDshPkgDir() {
+	return findDshPkgDir();
+}
+
+function getDshBin() {
+	const d = getDshPkgDir();
+	return d ? join(d, "lib", "bin.js") : null;
+}
 
 /** Packages the tui profile's own plugins import; kept in lockstep with dsh. */
 const PROFILE_DEPS = [
@@ -50,7 +95,9 @@ function writeJson(path, value) {
 }
 
 function installedVersion() {
-	const manifest = readJson(join(dshPkgDir, "package.json"));
+	const d = getDshPkgDir();
+	if (!d) return null;
+	const manifest = readJson(join(d, "package.json"));
 	return manifest && typeof manifest.version === "string" ? manifest.version : null;
 }
 
@@ -134,6 +181,10 @@ function parseVersion(text) {
 
 /** Run npm via node + npm-cli.js — no shell, so the parent's stdin is untouched. */
 function runNpm(args, opts = {}) {
+	if (!npmCli || !existsSync(npmCli)) {
+		console.error("[deepseek] npm CLI not found; cannot run npm.");
+		return 1;
+	}
 	const res = spawnSync(process.execPath, [npmCli, ...args], {
 		stdio: ["ignore", "inherit", "inherit"],
 		...opts
@@ -145,9 +196,45 @@ function runNpm(args, opts = {}) {
 	return res.status ?? 1;
 }
 
+/** Copy `src` to `dest` when dest is missing or older than src. Returns true if copied. */
+function copyIfNewer(src, dest) {
+	if (!existsSync(src)) return false;
+	if (!existsSync(dest) || statSync(src).mtimeMs > statSync(dest).mtimeMs) {
+		copyFileSync(src, dest);
+		return true;
+	}
+	return false;
+}
+
+/**
+ * Install the bundled tui profile into `%DSH_HOME%\profiles\tui` (the npm
+ * package is the source of truth). Returns true when profile files changed and
+ * its plugin deps should be (re)installed.
+ */
+function ensureProfile() {
+	const srcPkg = join(bundledProfile, "package.json");
+	if (!existsSync(srcPkg)) return false; // standalone local copy: nothing bundled
+	mkdirSync(join(profileDir, "lib"), { recursive: true });
+	let changed = false;
+	changed = copyIfNewer(join(bundledProfile, "package.json"), join(profileDir, "package.json")) || changed;
+	changed = copyIfNewer(join(bundledProfile, "cordis.patch.yml"), join(profileDir, "cordis.patch.yml")) || changed;
+	const libDir = join(bundledProfile, "lib");
+	if (existsSync(libDir)) {
+		for (const f of readdirSync(libDir)) {
+			const src = join(libDir, f);
+			if (statSync(src).isFile()) {
+				changed = copyIfNewer(src, join(profileDir, "lib", f)) || changed;
+			}
+		}
+	}
+	return changed;
+}
+
 /** Rewrite the tui profile's plugin deps to match the installed dsh versions. */
 function syncProfileDeps() {
-	const dshManifest = readJson(join(dshPkgDir, "package.json"));
+	const d = getDshPkgDir();
+	if (!d) return;
+	const dshManifest = readJson(join(d, "package.json"));
 	const profileManifest = readJson(join(profileDir, "package.json")) || {};
 	const deps = {};
 	for (const dep of PROFILE_DEPS) {
@@ -177,7 +264,8 @@ async function maybeAutoUpdate() {
 	const disabled = /^(0|false|off|no)$/i.test(String(process.env.DEEPSEEK_AUTO_UPDATE || ""));
 	if (disabled) return;
 
-	if (!existsSync(dshBin)) {
+	const dshBinPath = getDshBin();
+	if (!dshBinPath || !existsSync(dshBinPath)) {
 		console.error(`[deepseek] ${DSH_PKG} is not installed; installing…`);
 		doUpdate();
 		writeJson(stateFile, { lastCheck: Date.now() });
@@ -205,7 +293,7 @@ async function maybeAutoUpdate() {
  */
 function launch(args) {
 	return new Promise((resolve, reject) => {
-		const child = spawn(process.execPath, [dshBin, "--profile", PROFILE, ...args], { stdio: "inherit" });
+		const child = spawn(process.execPath, [getDshBin(), "--profile", PROFILE, ...args], { stdio: "inherit" });
 		// Survive console Ctrl+C (delivered to the whole foreground group, so the
 		// child also receives it); forward an explicit SIGTERM to the child.
 		process.on("SIGINT", () => {});
@@ -232,8 +320,20 @@ async function main() {
 		process.exit(0);
 	}
 
+	// Bootstrap the bundled profile before the harness so a fresh machine has the
+	// profile files in place before `syncProfileDeps` runs inside the update path.
+	const profileChanged = ensureProfile();
 	await maybeAutoUpdate();
-	if (!existsSync(dshBin)) {
+	// Reinstall profile deps on a fresh bootstrap or when the bundled source changed.
+	if (profileChanged || !existsSync(join(profileDir, "node_modules"))) {
+		syncProfileDeps();
+		if (runNpm(["install", "--no-fund", "--no-audit"], { cwd: profileDir }) !== 0) {
+			console.error("[deepseek] profile dependency install failed; continuing anyway.");
+		}
+	}
+
+	const dshBinPath = getDshBin();
+	if (!dshBinPath || !existsSync(dshBinPath)) {
 		console.error(`[deepseek] ${DSH_PKG} is still not installed — run \`deepseek update\` or \`npm install -g ${DSH_PKG}\`.`);
 		process.exit(1);
 	}

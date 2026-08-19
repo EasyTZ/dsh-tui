@@ -7,15 +7,28 @@ It rides directly on `dsh-base` — the same coding agent, tools, model selectio
 credentials, and permissions as the Web app — but with **no browser/HTTP layer**:
 it is a plain terminal process.
 
+## Install
+
+```powershell
+npm install -g dsh-tui
+deepseek          # first run auto-installs the harness + profile, then starts the REPL
+```
+
+`deepseek` is a global command. On first launch it installs the
+`@deepseek-ai/dsh` harness and the bundled `tui` profile into `%DSH_HOME%`,
+then drops you at the `❯` prompt. It also keeps the harness up to date
+automatically (throttled to once per 12 hours).
+
 ## What's in this repo
 
-| Path               | Purpose                                                        |
-|--------------------|----------------------------------------------------------------|
-| `dsh-tui/`         | The `tui` profile: composition over `dsh-base` + two Cordis plugins |
-| `dsh-tui/lib/`     | `tui-startup.js` (CLI parsing) and `tui-runner.js` (REPL driver)   |
-| `launcher/`        | The `deepseek` command: auto-update + spawn `dsh --profile tui`     |
+| Path           | Purpose                                                            |
+|----------------|--------------------------------------------------------------------|
+| `package.json` | The npm package: `bin` (`deepseek`) + bundled profile              |
+| `dsh-tui/`     | The `tui` profile: composition over `dsh-base` + two Cordis plugins |
+| `dsh-tui/lib/` | `tui-startup.js` (CLI parsing) and `tui-runner.js` (REPL driver)   |
+| `launcher/`    | The `deepseek` command: auto-update + spawn `dsh --profile tui`    |
 
-## Quick start
+## Install from source (no npm)
 
 ```powershell
 npm install -g @deepseek-ai/dsh            # the harness

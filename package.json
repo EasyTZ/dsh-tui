@@ -1,0 +1,34 @@
+{
+  "name": "dsh-tui",
+  "version": "0.1.0",
+  "description": "A Claude Code / Codex-style terminal REPL (`deepseek` command) for DeepSeek Harness",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "deepseek": "launcher/deepseek.mjs"
+  },
+  "files": [
+    "launcher/deepseek.mjs",
+    "dsh-tui/"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "deepseek",
+    "dsh",
+    "cli",
+    "terminal",
+    "tui",
+    "repl",
+    "coding-agent"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/EasyTZ/dsh-tui.git"
+  },
+  "homepage": "https://github.com/EasyTZ/dsh-tui#readme",
+  "bugs": {
+    "url": "https://github.com/EasyTZ/dsh-tui/issues"
+  }
+}
