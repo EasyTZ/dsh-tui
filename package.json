@@ -1,5 +1,5 @@
 {
-  "name": "dsh-easy",
+  "name": "dsh-tui-easy",
   "version": "0.1.0",
   "description": "A Claude Code / Codex-style terminal REPL (`deepseek` command) for DeepSeek Harness",
   "type": "module",
