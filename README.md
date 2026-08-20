@@ -26,7 +26,9 @@ harness up to date automatically (throttled, once per 12 hours).
 
 ```powershell
 deepseek                        # new interactive session
-deepseek --resume <id>          # continue a persisted session
+deepseek -c                     # continue the most recent session
+deepseek -r                     # pick a recent session to continue
+deepseek -r <id>                # continue a persisted session
 deepseek --list                 # list persisted sessions
 "Summarize this repo" | deepseek  # scripted / CI (plain-text output)
 ```

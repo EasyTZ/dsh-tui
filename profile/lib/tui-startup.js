@@ -22,12 +22,15 @@ function tuiCommand() {
 		.name("dsh --profile tui")
 		.description("Interactive DeepSeek Harness terminal REPL (Claude Code style).")
 		.helpOption("-h, --help", "show this help")
-		.option("--resume <sessionId>", "continue the persisted session with this id")
+		.option("-r, --resume [sessionId]", "continue a persisted session (interactive picker without an id)")
+		.option("-c, --continue", "continue the most recent persisted session")
 		.option("-l, --list", "list persisted sessions and exit")
 		.addHelpText("after", `
 Examples:
   dsh --profile tui                          start a new interactive session
-  dsh --profile tui --resume session-xxxx    continue an earlier session
+  dsh --profile tui -c                       continue the most recent session
+  dsh --profile tui -r                       pick a recent session to continue
+  dsh --profile tui -r session-xxxx          continue an earlier session
   dsh --profile tui --list                   list persisted sessions and exit
 `);
 }
@@ -42,8 +45,14 @@ function apply(ctx) {
 	const program = tuiCommand();
 	program.action(() => {
 		const opts = program.opts();
-		const resumeSessionId = typeof opts.resume === "string" && opts.resume.trim() !== "" ? opts.resume.trim() : void 0;
-		ctx.provide(TUI_STARTUP_SERVICE, { resumeSessionId, listOnly: opts.list === true });
+		const resumeArg = opts.resume;
+		const resumeSessionId = typeof resumeArg === "string" && resumeArg.trim() !== "" ? resumeArg.trim() : void 0;
+		ctx.provide(TUI_STARTUP_SERVICE, {
+			resumeSessionId,
+			resumeInteractive: resumeArg === true,
+			listOnly: opts.list === true,
+			continueLast: opts.continue === true
+		});
 	});
 	parseCmdline(ctx, program);
 }

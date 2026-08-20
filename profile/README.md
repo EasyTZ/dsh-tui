@@ -18,8 +18,10 @@ deepseek
 
 ```powershell
 deepseek                    # new interactive session
-deepseek --resume <id>      # continue a persisted session
-deepseek --list             # list persisted sessions (then --resume one)
+deepseek -c                 # continue the most recent session
+deepseek -r                 # pick a recent session to continue
+deepseek -r <id>            # continue a persisted session
+deepseek --list             # list persisted sessions
 deepseek --help             # app help
 deepseek --version          # installed version
 deepseek update             # force-upgrade the harness now

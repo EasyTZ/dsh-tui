@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { createInterface } from "node:readline";
+import { createInterface, emitKeypressEvents } from "node:readline";
 import { installModelSelection } from "@deepseek-ai/dsh-agent";
 import { createUserMessage } from "@deepseek-ai/dsh-llm";
 import { SessionId } from "@deepseek-ai/dsh-session";
 import { TUI_STARTUP_SERVICE } from "./tui-startup.js";
+import { createEditor } from "./tui-editor.js";
 
 /**
  * Interactive terminal driver. Keeps ONE live Agent across many turns, streams
@@ -28,18 +29,66 @@ const color = Boolean(process.stdout.isTTY);
 const C = {
 	bold: color ? "\x1b[1m" : "",
 	dim: color ? "\x1b[2m" : "",
-	green: color ? "\x1b[32m" : "",
-	yellow: color ? "\x1b[33m" : "",
-	cyan: color ? "\x1b[36m" : "",
-	red: color ? "\x1b[31m" : "",
+	green: "",
+	yellow: "",
+	cyan: "",
+	red: "",
 	reset: color ? "\x1b[0m" : ""
 };
 const wrap = (code, text) => C[code] + text + C.reset;
+
+/** Color themes: SGR color codes per role; `styles` toggles bold/dim. */
+const THEMES = {
+	dark: { green: 32, yellow: 33, cyan: 36, red: 31, styles: true },
+	light: { green: 34, yellow: 33, cyan: 36, red: 31, styles: true },
+	plain: { green: 0, yellow: 0, cyan: 0, red: 0, styles: false }
+};
+let currentTheme = process.env.DEEPSEEK_TUI_THEME || "dark";
+
+function applyTheme(name) {
+	const t = THEMES[name] || THEMES.dark;
+	for (const key of ["green", "yellow", "cyan", "red"]) {
+		const n = t[key];
+		C[key] = color && n ? `\x1b[${n}m` : "";
+	}
+	C.bold = color && t.styles ? "\x1b[1m" : "";
+	C.dim = color && t.styles ? "\x1b[2m" : "";
+	currentTheme = Object.hasOwn(THEMES, name) ? name : "dark";
+}
+applyTheme(currentTheme);
 
 /** Join the text blocks of an assistant message. */
 function textOf(message) {
 	if (!message || !Array.isArray(message.content)) return "";
 	return message.content.filter((block) => block.type === "text").map((block) => block.text).join("");
+}
+
+/** Print a resumed session's prior human/assistant turns as plain conversation. */
+function showHistory(io, session) {
+	const events = session.events;
+	let hasHuman = false;
+	for (const event of events) {
+		if (event.type === "user/message" && event.data?.source?.kind === "user") {
+			const text = textOf(event.data);
+			if (text) {
+				hasHuman = true;
+				break;
+			}
+		}
+	}
+	if (!hasHuman) return;
+	io.out(`\n${wrap("bold", "previous conversation")}`);
+	for (const event of events) {
+		if (event.type === "user/message") {
+			if (event.data?.source?.kind !== "user") continue;
+			const text = textOf(event.data);
+			if (text) io.out(`\n${wrap("bold", "❯ you")} ${text}`);
+		} else if (event.type === "assistant/message") {
+			const text = textOf(event.data.message);
+			if (text) io.out(`\n${wrap("bold", "agent")} ${text}`);
+		}
+	}
+	io.out("");
 }
 
 /** A short, lossless-ish preview of a tool call's raw JSON arguments. */
@@ -73,6 +122,36 @@ function ago(ms) {
 	return `${d}d ago`;
 }
 
+/** Format a balance record as "12.34 CNY". */
+function formatBalance(b) {
+	return `${b.total.toFixed(2)} ${b.currency}`;
+}
+
+/** Fetch the DeepSeek account balance, or null on failure. */
+async function fetchBalance(credentials) {
+	try {
+		const resolved = await credentials.resolve(API_KEY_REF);
+		if (!resolved) return null;
+		const base = (process.env.DEEPSEEK_BASE_URL || "https://api.deepseek.com").replace(/\/+$/, "");
+		const res = await fetch(`${base}/user/balance`, {
+			headers: { Authorization: `Bearer ${resolved.value}` },
+			signal: AbortSignal.timeout(8000)
+		});
+		if (!res.ok) return null;
+		const data = await res.json();
+		const info = data?.balance_infos?.[0];
+		if (!info) return null;
+		return {
+			currency: info.currency || "CNY",
+			total: Number(info.total_balance),
+			granted: Number(info.granted_balance),
+			toppedUp: Number(info.topped_up_balance)
+		};
+	} catch {
+		return null;
+	}
+}
+
 /** Create a fresh agent on a new persisted session, using a mutable model ref. */
 async function makeAgent(agents, modelRef, resumeSessionId) {
 	const agentOptions = { provider: modelRef.current.provider, model: modelRef.current.model };
@@ -86,10 +165,11 @@ async function makeAgent(agents, modelRef, resumeSessionId) {
 	return handle;
 }
 
-function showBanner(io, selection, sessionId) {
+function showBanner(io, selection, sessionId, balance) {
 	io.out(`\n${wrap("bold", "DeepSeek Harness — interactive terminal")}`);
 	io.out(`  ${wrap("dim", "session")} ${sessionId}`);
 	io.out(`  ${wrap("dim", "model")}   ${selection.provider} / ${selection.model}`);
+	if (balance) io.out(`  ${wrap("dim", "balance")} ${formatBalance(balance)}`);
 	io.out(`  ${wrap("dim", "cwd")}     ${process.cwd()}`);
 	io.out(`  ${wrap("dim", "type /help for commands, /quit to exit")}\n`);
 }
@@ -104,6 +184,7 @@ const HELP_ROWS = [
 	["/resume", "/resume <id> continue another session"],
 	["/sessions", "list persisted sessions"],
 	["/thinking", "toggle reasoning (thinking) display"],
+	["/theme", "color theme: dark | light | plain"],
 	["/status", "show session id, event count, and status"],
 	["/clear", "start a fresh session (discards the current one)"],
 	["/quit", "exit (also /exit or Ctrl+D)"]
@@ -180,6 +261,102 @@ function askApproval(req, { question, io, cancelPending }) {
 	})();
 }
 
+/**
+ * Interactive single-choice picker over labeled options. Renders the list with
+ * a highlight moved by ↑/↓ (or j/k), confirms with Enter, and cancels with
+ * q/Esc/Ctrl+C. Works both before the line editor starts and mid-REPL: it
+ * restores stdin to the raw-mode state it found, so a running editor keeps
+ * working afterwards. Resolves to the chosen option's `value`, or null.
+ */
+async function pickOption(io, options, title, initialIndex = 0) {
+	if (options.length === 0) {
+		io.out(wrap("yellow", "nothing to choose"));
+		return null;
+	}
+	if (!process.stdin.isTTY) {
+		io.out(wrap("yellow", "the interactive picker needs a terminal"));
+		return null;
+	}
+	const stdin = process.stdin;
+	const wasRaw = stdin.isRaw;
+	emitKeypressEvents(stdin);
+	stdin.setRawMode(true);
+	stdin.resume();
+
+	let selected = Math.max(0, Math.min(initialIndex, options.length - 1));
+	let settled = false;
+	let settle;
+	const done = new Promise((resolve) => { settle = resolve; });
+
+	const lineOf = (opt, i) => (i === selected
+		? `${wrap("green", "❯")} ${wrap("bold", opt.label)}`
+		: `  ${opt.label}`);
+
+	let painted = false;
+	function paint() {
+		if (!painted) {
+			process.stdout.write(`\n${wrap("dim", title)}\n`);
+			for (let i = 0; i < options.length; i += 1) process.stdout.write(`\x1b[2K${lineOf(options[i], i)}\n`);
+			painted = true;
+		} else {
+			process.stdout.write(`\x1b[${options.length}A`);
+			for (let i = 0; i < options.length; i += 1) process.stdout.write(`\x1b[2K${lineOf(options[i], i)}\n`);
+		}
+	}
+
+	function finish(value) {
+		if (settled) return;
+		settled = true;
+		stdin.removeListener("keypress", onKeypress);
+		stdin.setRawMode(wasRaw);
+		if (!wasRaw) stdin.pause();
+		settle(value);
+	}
+
+	function onKeypress(str, key) {
+		if (key.name === "up" || str === "k") {
+			selected = (selected - 1 + options.length) % options.length;
+			paint();
+		} else if (key.name === "down" || str === "j") {
+			selected = (selected + 1) % options.length;
+			paint();
+		} else if (key.name === "return") {
+			finish(options[selected].value);
+		} else if (key.name === "escape" || (key.ctrl && key.name === "c") || str === "q") {
+			finish(null);
+		}
+	}
+
+	stdin.on("keypress", onKeypress);
+	paint();
+	return await done;
+}
+
+/**
+ * Interactive session picker for `-r` with no id. Renders recent sessions
+ * (newest first) and resolves to the chosen session id or null.
+ */
+async function pickSession(io, records, titleById) {
+	if (records.length === 0) {
+		io.out(wrap("yellow", "no persisted sessions to resume"));
+		return null;
+	}
+	if (!process.stdin.isTTY) {
+		io.out(wrap("yellow", "the interactive picker needs a terminal — use -r <id> or -c"));
+		return null;
+	}
+	const limit = 20;
+	const items = records.slice(0, limit).map((rec) => {
+		const h = rec.header;
+		return { id: h.id, createdAt: h.createdAt, label: titleById.get(h.id) || h.cwd || "(no title)" };
+	});
+	const options = items.map((item) => ({
+		value: item.id,
+		label: `${item.id}  ${ago(item.createdAt)}  ${item.label}`
+	}));
+	return pickOption(io, options, `select a session (↑/↓ move, Enter choose, q/Esc cancel) — showing ${items.length} of ${records.length}`);
+}
+
 async function run(ctx, startup, io) {
 	await ctx.get("loader")?.await();
 	const agents = ctx.get("agents");
@@ -196,9 +373,8 @@ async function run(ctx, startup, io) {
 		throw new Error("tui-runner: core services missing");
 	}
 
-	// List persisted sessions (newest first), with titles when available.
-	async function listSessions() {
-		io.out(wrap("dim", "sessions (newest first)"));
+	// Load persisted sessions (newest first) with optional titles.
+	async function loadSessions() {
 		const records = await sessionQuery.listSessions();
 		const ids = records.map((r) => r.header.id);
 		const titleById = new Map();
@@ -210,6 +386,13 @@ async function run(ctx, startup, io) {
 		} catch {
 			/* titles are optional; the header-only list still renders */
 		}
+		return { records, titleById };
+	}
+
+	// Print persisted sessions (newest first), with titles when available.
+	async function listSessions() {
+		const { records, titleById } = await loadSessions();
+		io.out(wrap("dim", "sessions (newest first)"));
 		for (const rec of records) {
 			const h = rec.header;
 			const mark = rec.live ? wrap("green", "●") : " ";
@@ -228,40 +411,46 @@ async function run(ctx, startup, io) {
 	// Mutable model selection: mutating `current` switches the live agent's next step.
 	const modelRef = { current: defaultModel.currentSelection(), assembled: void 0 };
 
-	// Readline: one shared interface for the REPL and the interactive prompts.
-	const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: Boolean(process.stdin.isTTY), history: [], historySize: 200, removeHistoryDuplicates: true });
+	// Resolve the session to open: `-r/--resume <id>` wins; `-r` with no id
+	// opens the interactive picker; `-c/--continue` picks the most recent
+	// session; otherwise a fresh session.
+	let resumeSessionId = startup.resumeSessionId;
+	if (startup.resumeInteractive) {
+		const { records, titleById } = await loadSessions();
+		resumeSessionId = await pickSession(io, records, titleById);
+		if (resumeSessionId === null) {
+			io.out(wrap("dim", "cancelled"));
+			io.exit(0);
+			return;
+		}
+	} else if (resumeSessionId === void 0 && startup.continueLast) {
+		const { records } = await loadSessions();
+		if (records.length > 0) {
+			resumeSessionId = records[0].header.id;
+			io.out(wrap("dim", `continuing ${resumeSessionId}`));
+		} else {
+			io.out(wrap("dim", "no previous session — starting a new one"));
+		}
+	}
+
+	// Input: a multi-line editor for interactive terminals (a paste becomes real
+	// lines, Enter submits); a line-based readline for piped/scripted input.
 	let closed = false;
 	let turnActive = false;
 	let shouldExit = false;
 	let showThinking = true;
+	let currentInput = "";
+	let readInput;
+	let editor = null;
+	let rl = null;
 
-	// Line queue: reliable for both interactive and piped/multi-line input.
 	const lineQueue = [];
 	const lineWaiters = [];
-	rl.on("line", (line) => {
+	function deliverLine(line) {
 		const waiter = lineWaiters.shift();
 		if (waiter) waiter(line);
 		else lineQueue.push(line);
-	});
-	rl.on("close", () => {
-		closed = true;
-		while (lineWaiters.length) lineWaiters.shift()(null);
-	});
-	rl.on("SIGINT", () => {
-		if (turnActive) {
-			try {
-				agent.cancel({ kind: "user" });
-			} catch {
-				/* ignore */
-			}
-			cancelPending();
-			io.out(`\n${wrap("yellow", "✖ cancelled")}`);
-		} else {
-			shouldExit = true;
-			rl.close();
-		}
-	});
-
+	}
 	function readLine() {
 		return new Promise((resolve) => {
 			if (lineQueue.length) return resolve(lineQueue.shift());
@@ -272,15 +461,69 @@ async function run(ctx, startup, io) {
 	function cancelPending() {
 		while (lineWaiters.length) lineWaiters.shift()(null);
 	}
+
+	if (process.stdin.isTTY) {
+		// Interactive: enable bracketed paste + raw mode, drive a multi-line editor.
+		if (process.stdout.isTTY) {
+			process.stdout.write("\x1b[?2004h");
+			process.once("exit", () => {
+				try { process.stdout.write("\x1b[?2004l"); } catch { /* ignore */ }
+			});
+		}
+		process.stdin.setRawMode(true);
+		editor = createEditor(process.stdin, process.stdout);
+		readInput = (promptText) => editor.read(promptText);
+	} else {
+		// Piped/scripted: readline splits stdin into lines; each line is one input.
+		rl = createInterface({ input: process.stdin, output: process.stdout, terminal: false });
+		rl.on("line", (line) => deliverLine(line));
+		rl.on("close", () => {
+			closed = true;
+			while (lineWaiters.length) lineWaiters.shift()(null);
+		});
+		readInput = () => readLine();
+	}
 	function question(promptText) {
-		if (process.stdin.isTTY) process.stdout.write(promptText);
-		return readLine();
+		return readInput(promptText);
 	}
 	const prompt = () => (process.stdin.isTTY ? wrap("green", "❯ ") : "");
 
 	// Create or resume the agent.
-	let handle = await makeAgent(agents, modelRef, startup.resumeSessionId);
-	let agent = handle.agent;
+	let handle;
+	let agent;
+	try {
+		handle = await makeAgent(agents, modelRef, resumeSessionId);
+		agent = handle.agent;
+	} catch (error) {
+		// `-c/--continue` picks a session automatically, so a failed resume falls
+		// back to a fresh session instead of exiting; an explicit --resume still
+		// surfaces its error.
+		if (startup.continueLast && startup.resumeSessionId === void 0 && resumeSessionId !== void 0) {
+			io.out(wrap("yellow", `⚠ could not continue ${resumeSessionId} (${error instanceof Error ? error.message : String(error)}) — starting a new session`));
+			handle = await makeAgent(agents, modelRef, void 0);
+			agent = handle.agent;
+		} else {
+			throw error;
+		}
+	}
+
+	// Route Ctrl+C during a turn to the live agent (cancel the turn) instead of
+	// exiting the process.
+	if (editor) {
+		editor.setInterrupt(() => {
+			if (!turnActive) return;
+			try {
+				agent.cancel({ kind: "user" });
+			} catch {
+				/* ignore */
+			}
+			io.out(`\n${wrap("yellow", "✖ cancelled")}`);
+			if (currentInput) {
+				io.out(wrap("dim", "  submitted:"));
+				for (const ln of currentInput.split("\n")) io.out(`    ${wrap("dim", ln)}`);
+			}
+		});
+	}
 
 	// Streaming display state.
 	let dispMode = "idle"; // idle | reasoning | text
@@ -293,6 +536,7 @@ async function run(ctx, startup, io) {
 				if (!showThinking) return;
 				if (dispMode !== "reasoning") {
 					out(`\n${wrap("dim", "⚙ thinking")}\n`);
+					out(`${wrap("dim", "  Ctrl+C to cancel")}\n`);
 					dispMode = "reasoning";
 				}
 				out(wrap("dim", chunk.text));
@@ -331,7 +575,10 @@ async function run(ctx, startup, io) {
 		}
 	});
 
-	showBanner(io, modelRef.current, agent.session.id);
+	const balanceStart = await fetchBalance(credentials);
+	let lastBalance = balanceStart;
+	showBanner(io, modelRef.current, agent.session.id, balanceStart);
+	showHistory(io, agent.session);
 
 	// First-use API key onboarding.
 	try {
@@ -398,6 +645,41 @@ async function run(ctx, startup, io) {
 		}
 	}
 
+	// Print the whole conversation, token usage, and the balance delta before
+	// exiting (used by /quit).
+	async function showSessionSummary() {
+		io.out(`\n${wrap("bold", "session summary")}`);
+		io.out(`  ${wrap("dim", "session")} ${agent.session.id}`);
+		showHistory(io, agent.session);
+		try {
+			const m = tokenMeter.measure(agent.session);
+			io.out(`  ${wrap("dim", "tokens")} surface ${m.surfaceTokens} · total ${m.totalTokens}`);
+		} catch {
+			/* ignore */
+		}
+		const now = await fetchBalance(credentials);
+		if (balanceStart && now) {
+			const cost = balanceStart.total - now.total;
+			io.out(`  ${wrap("dim", "balance")} ${formatBalance(balanceStart)} → ${formatBalance(now)}`);
+			io.out(`  ${wrap("dim", "cost")} ${cost >= 0 ? cost.toFixed(4) : "—"} ${now.currency}`);
+		} else if (now) {
+			io.out(`  ${wrap("dim", "balance")} ${formatBalance(now)}`);
+		} else {
+			io.out(wrap("yellow", "  ⚠ balance unavailable"));
+		}
+		io.out("");
+	}
+
+	// Per-turn annotation: money spent this turn + current balance.
+	async function showTurnCost(events, firstSeq) {
+		const u = turnTokenUsage(events, firstSeq);
+		const now = await fetchBalance(credentials);
+		if (!now) return;
+		const cost = lastBalance ? Math.max(0, lastBalance.total - now.total) : 0;
+		io.out(`  ${wrap("dim", `· 本次花费 ${cost.toFixed(4)} ${now.currency} · 余额 ${formatBalance(now)} · tokens ${u.input}→${u.output}`)}`);
+		lastBalance = now;
+	}
+
 	const myNames = new Set(HELP_ROWS.map(([c]) => c.slice(1)));
 	const engineCommands = commands.list(agent).filter((c) => !myNames.has(c.name));
 
@@ -410,7 +692,8 @@ async function run(ctx, startup, io) {
 		if (line === "") continue;
 
 		if (line.startsWith("/")) {
-			const [command, ...rest] = line.slice(1).split(/\s+/);
+			const [rawCommand, ...rest] = line.slice(1).split(/\s+/);
+			const command = rawCommand.toLowerCase();
 			const arg = rest.join(" ");
 			switch (command) {
 				case "help":
@@ -421,7 +704,8 @@ async function run(ctx, startup, io) {
 					else await switchModel(arg);
 					break;
 				case "key": {
-					const [sub, ...keyParts] = rest;
+					const [subRaw, ...keyParts] = rest;
+					const sub = (subRaw || "").toLowerCase();
 					if (sub === "set" && keyParts.length > 0) {
 						try {
 							await credentials.set(API_KEY_REF, keyParts.join(" ").trim());
@@ -489,6 +773,7 @@ async function run(ctx, startup, io) {
 						handle = await makeAgent(agents, modelRef, arg);
 						agent = handle.agent;
 						io.out(`${wrap("dim", "resumed")} ${agent.session.id}`);
+						showHistory(io, agent.session);
 					} catch (error) {
 						handle = await makeAgent(agents, modelRef, void 0);
 						agent = handle.agent;
@@ -500,6 +785,29 @@ async function run(ctx, startup, io) {
 					showThinking = !showThinking;
 					io.out(wrap("dim", `reasoning display ${showThinking ? "on" : "off"}`));
 					break;
+				case "theme": {
+					if (arg === "") {
+						if (process.stdin.isTTY) {
+							const names = Object.keys(THEMES);
+							const options = names.map((n) => ({ value: n, label: n }));
+							const chosen = await pickOption(io, options, "color theme (↑/↓ move, Enter choose, q/Esc cancel)", names.indexOf(currentTheme));
+							if (chosen === null) {
+								io.out(wrap("dim", "theme unchanged"));
+							} else {
+								applyTheme(chosen);
+								io.out(`${wrap("dim", "theme")} ${wrap("bold", currentTheme)}`);
+							}
+						} else {
+							io.out(`${wrap("dim", "theme")} ${wrap("bold", currentTheme)}`);
+							for (const name of Object.keys(THEMES)) io.out(`  ${name === currentTheme ? wrap("green", "●") : " "} ${name}`);
+							io.out(wrap("dim", "type /theme <name> to switch"));
+						}
+					} else {
+						applyTheme(arg);
+						io.out(`${wrap("dim", "theme")} ${wrap("bold", currentTheme)}`);
+					}
+					break;
+				}
 				case "status":
 					io.out(`${wrap("dim", "session")} ${agent.session.id}  ${wrap("dim", "events")} ${agent.session.seq}  ${wrap("dim", "status")} ${agent.status}  ${wrap("dim", "model")} ${modelRef.current.model}`);
 					break;
@@ -514,6 +822,7 @@ async function run(ctx, startup, io) {
 				}
 				case "quit":
 				case "exit":
+					await showSessionSummary();
 					shouldExit = true;
 					break;
 				default: {
@@ -533,6 +842,7 @@ async function run(ctx, startup, io) {
 		const firstSeq = agent.session.seq;
 		sawText = false;
 		dispMode = "idle";
+		currentInput = raw;
 		turnActive = true;
 		try {
 			agent.followup(createUserMessage({
@@ -556,6 +866,7 @@ async function run(ctx, startup, io) {
 			}
 		}
 		printOutcome(agent.session.events, firstSeq, io);
+		await showTurnCost(agent.session.events, firstSeq);
 		try {
 			await sessions.flush(agent.session);
 		} catch {
@@ -564,7 +875,14 @@ async function run(ctx, startup, io) {
 		out("\n");
 	}
 
-	// Graceful exit: flush the durable log, then hand off to the launcher.
+	// Graceful exit: release the terminal (exit raw mode + stop stdin — a
+	// raw-mode TTY keeps the event loop alive, which is what made /quit hang),
+	// flush the durable log, then hand off to the launcher.
+	if (process.stdin.isTTY) {
+		try { process.stdin.setRawMode(false); } catch { /* ignore */ }
+	}
+	if (rl) rl.close();
+	process.stdin.pause();
 	try {
 		await sessions.flush(agent.session);
 	} catch {
@@ -589,6 +907,20 @@ function lastAssistantText(events, firstSeq) {
 		}
 	}
 	return text;
+}
+
+/** Sum one turn's provider token usage from its assistant messages. */
+function turnTokenUsage(events, firstSeq) {
+	let input = 0;
+	let output = 0;
+	for (const event of events) {
+		if (event.seq < firstSeq) continue;
+		if (event.type === "assistant/message" && event.data.usage) {
+			input += event.data.usage.inputTokens || 0;
+			output += event.data.usage.outputTokens || 0;
+		}
+	}
+	return { input, output };
 }
 
 /** Print a turn's terminal outcome (error / aborted). */
