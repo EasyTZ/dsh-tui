@@ -1,6 +1,6 @@
 {
   "name": "dsh-tui-easy",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "A Claude Code / Codex-style terminal REPL (`deepseek` command) for DeepSeek Harness",
   "type": "module",
   "license": "MIT",
