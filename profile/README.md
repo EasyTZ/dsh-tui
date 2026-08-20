@@ -42,6 +42,7 @@ Type these at the `❯` prompt:
 | `/cost`        | token usage estimate                            |
 | `/permissions` | view/switch permission preset                   |
 | `/thinking`    | toggle reasoning (thinking) display             |
+| `/theme`       | pick a color theme (interactive) or `/theme <name>` |
 | `/status`      | show session id, event count, and status        |
 | `/clear`       | start a fresh session                           |
 | `/quit`        | exit (also `/exit` or Ctrl+D)                   |
@@ -52,6 +53,20 @@ colors:
 ```powershell
 "Summarize this repo" | deepseek
 ```
+
+## Color theme
+
+`/theme` opens an interactive picker (↑/↓ move, Enter choose, q/Esc cancel);
+`/theme <name>` switches directly. Three built-in themes:
+
+| Theme   | Effect                                                      |
+|---------|-------------------------------------------------------------|
+| `dark`  | default — green accent, bold/dim on (SGR 32/33/36/31)       |
+| `light` | blue accent (34), same yellow/cyan/red, bold/dim on         |
+| `plain` | no colors, no bold/dim — for scripts / restricted terminals |
+
+Default is `dark`; override with the `DEEPSEEK_TUI_THEME` environment variable.
+Colors are stripped automatically when stdout is not a TTY.
 
 ## Default model
 
@@ -94,7 +109,8 @@ Controls (environment variables):
 |----------------------|-----------------------------------------------------|
 | `package.json`       | `dsh.profile.bundles: ["@deepseek-ai/dsh-base"]` + plugin deps |
 | `cordis.patch.yml`   | persona, HMR off, tools mode, and the plugin rows   |
-| `lib/tui-startup.js` | parses `--resume` / `--list` / `--help`             |
+| `lib/tui-startup.js` | parses `-r/--resume`, `-c/--continue`, `-l/--list`, `-h/--help` |
+| `lib/tui-editor.js`  | multi-line line editor (raw stdin, bracketed paste) |
 | `lib/tui-runner.js`  | interactive driver (Agent, REPL, tool activity)     |
 
 **Installed (after `npm i -g dsh-tui-easy` + first `deepseek` run):**
@@ -136,11 +152,10 @@ into a package with a `dsh.bundle.patch` manifest and package-name imports (like
 
 ## Known limitations
 
-- Line-based REPL, not a full-screen raw TUI: single-line input (Enter submits),
-  no multi-line editing block or rich card/diff rendering. Reasoning, tool
+- Not a full-screen raw TUI: no rich card/diff rendering or syntax
+  highlighting. Input is a multi-line editor — a pasted block becomes editable
+  lines; ↑/↓ move, Enter submits, Ctrl+U clears the line. Reasoning, tool
   calls, and answers do stream token-by-token.
 - Ctrl+C at the prompt quits; Ctrl+C mid-turn cancels the current turn.
 - No tab-completion for commands, model ids, or paths.
 - No `/login` flow: use `/key set <key>` (or the first-run prompt) for the API key.
-- In-REPL `/model` switching is read-only (not implemented yet); the default
-  comes from your saved selection / settings.
