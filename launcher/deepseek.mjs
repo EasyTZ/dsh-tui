@@ -33,27 +33,37 @@ const bundledProfile = join(here, "..", "profile");
  * copy: `<prefix>/deepseek.mjs`) and when it is installed as a package
  * (`<prefix>/node_modules/<pkg>/launcher/deepseek.mjs`).
  */
-function findDshPkgDir() {
-	let cur = here;
-	for (;;) {
-		const candidate = join(cur, "node_modules", "@deepseek-ai", "dsh");
-		if (existsSync(join(candidate, "package.json"))) return candidate;
-		const parent = dirname(cur);
-		if (parent === cur) return null;
-		cur = parent;
+/**
+ * Walk up from each candidate root looking for the first existing path joined
+ * from `...segments`. Roots are the launcher's own directory and the Node
+ * install directory — the latter keeps resolution working when `npm install
+ * -g .` symlinks the package to a location outside the global prefix.
+ */
+function findUp(roots, ...segments) {
+	for (const start of roots) {
+		let cur = start;
+		for (;;) {
+			const candidate = join(cur, ...segments);
+			if (existsSync(candidate)) return candidate;
+			const parent = dirname(cur);
+			if (parent === cur) break;
+			cur = parent;
+		}
 	}
+	return null;
+}
+
+/** Candidate roots: the launcher dir (possibly a symlink target) and Node's dir. */
+const SEARCH_ROOTS = [here, dirname(process.execPath)];
+
+function findDshPkgDir() {
+	const d = findUp(SEARCH_ROOTS, "node_modules", "@deepseek-ai", "dsh");
+	return d && existsSync(join(d, "package.json")) ? d : null;
 }
 
 /** Locate the global npm CLI, independently of whether dsh is installed yet. */
 function findNpmCli() {
-	let cur = here;
-	for (;;) {
-		const candidate = join(cur, "node_modules", "npm", "bin", "npm-cli.js");
-		if (existsSync(candidate)) return candidate;
-		const parent = dirname(cur);
-		if (parent === cur) return null;
-		cur = parent;
-	}
+	return findUp(SEARCH_ROOTS, "node_modules", "npm", "bin", "npm-cli.js");
 }
 
 const npmCli = findNpmCli();
